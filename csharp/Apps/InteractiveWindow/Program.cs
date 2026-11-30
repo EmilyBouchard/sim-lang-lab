@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Runtime.CompilerServices;
 using SDL3;
 
 namespace SimLab.InteractiveWindow;
@@ -54,7 +55,23 @@ internal static class Program
         Right,
     };
 
-    record struct HeldDirections(bool Up, bool Down, bool Left, bool Right);
+    record struct HeldDirections(bool Up, bool Down, bool Left, bool Right)
+    {
+        public readonly Point ToDir()
+        {
+            static double valOf(bool pressed) => pressed ? 1 : 0;
+
+            var dir = new Point(valOf(Right) - valOf(Left), valOf(Down) - valOf(Up));
+            if (dir.X != 0 && dir.Y != 0)
+            {
+                dir.X *= _rsqrt2;
+                dir.Y *= _rsqrt2;
+            }
+
+            return dir;
+        }
+    }
+
 
     abstract record InputAction;
 
@@ -98,10 +115,47 @@ internal static class Program
 
         private void MoveSquare(double dt)
         {
-            Point squareDir = HeldToDir(HeldDirections);
+            Point squareDir = HeldDirections.ToDir();
             SquarePosition = new Point(SquarePosition.X + squareDir.X * dt * _rectangleSpeed, SquarePosition.Y + squareDir.Y * dt * _rectangleSpeed);
         }
     };
+
+    record struct FrameStats(int Frames, double Total, double MinTick, double MaxTick)
+    {
+        public FrameStats() : this(0, 0, double.MaxValue, 0) { }
+    }
+
+    readonly record struct FpsSummary(double Avg, double Min, double Max);
+
+    record struct FpsCounter(FrameStats Stats, FpsSummary? Summary)
+    {
+        public FpsCounter() : this(new FrameStats(), null) { }
+        public FpsSummary? Step(double dt)
+        {
+            if (dt <= 0)
+                return null;
+
+            FpsSummary? newSummary = null;
+            if (Stats.Total >= _fpsWindow)
+            {
+                Summary = new FpsSummary(Stats.Frames / Stats.Total, 1 / Stats.MaxTick, 1 / Stats.MinTick);
+                Stats = new FrameStats();
+                newSummary = Summary;
+            }
+
+            Stats = new(Stats.Frames + 1, Stats.Total + dt, Math.Min(Stats.MinTick, dt), Math.Max(Stats.MaxTick, dt));
+            return newSummary;
+        }
+    }
+
+    /// <summary>
+    /// Checks the return value of a SDL call and throws on error.
+    /// </summary>
+    private static void Check(bool ok, [CallerArgumentExpression(nameof(ok))] string call = "")
+    {
+        if (!ok)
+            throw new InvalidOperationException($"{call} failed: {SDL.GetError()}");
+    }
 
     private static int Main(string[] args)
     {
@@ -113,39 +167,35 @@ internal static class Program
 
     private static int Run()
     {
-        if (!SDL.Init(SDL.InitFlags.Video))
-        {
-            Console.Error.WriteLine($"SDL_Init failed: {SDL.GetError()}");
-            return 1;
-        }
-
         try
         {
-            if (!SDL.CreateWindowAndRenderer(_windowTitle, _windowWidth, _windowHeight, _windowFlags, out nint window, out nint renderer))
-            {
-                Console.Error.WriteLine($"SDL_CreateWindowAndRenderer failed: {SDL.GetError()}");
-                return 1;
-            }
-
-            if (!SDL.SetRenderVSync(renderer, 1))
-            {
-                Console.Error.WriteLine($"SDL_SetRenderVSync failed: {SDL.GetError()}");
-                return 1;
-            }
+            Check(SDL.Init(SDL.InitFlags.Video));
 
             try
             {
-                RunLoop(renderer);
+                Check(SDL.CreateWindowAndRenderer(_windowTitle, _windowWidth, _windowHeight, _windowFlags, out nint window, out nint renderer));
+
+                try
+                {
+                    Check(SDL.SetRenderVSync(renderer, 1));
+                    RunLoop(renderer);
+                }
+                finally
+                {
+                    SDL.DestroyRenderer(renderer);
+                    SDL.DestroyWindow(window);
+                }
             }
             finally
             {
-                SDL.DestroyRenderer(renderer);
-                SDL.DestroyWindow(window);
+                SDL.Quit();
             }
         }
-        finally
+        catch (InvalidOperationException e)
         {
-            SDL.Quit();
+            Console.Error.WriteLine(e.Message);
+            Console.Error.WriteLine(e.StackTrace);
+            return 1;
         }
 
         return 0;
@@ -155,17 +205,21 @@ internal static class Program
     {
         var world = new World { };
         ulong? prevTick = null;
+        FpsCounter fpsCounter = new();
         while (true)
         {
+            ulong currentTick = SDL.GetTicksNS();
+            double dt = 1.0 * (currentTick - prevTick) / SDL.NsPerSecond ?? 0;
+
             InputAction[] actions = [.. DrainEvents().Select(FromSDLEvent).OfType<InputAction>()];
             world = actions.Aggregate(world, ApplyAction);
+            world.Step(dt);
 
             if (world.QuitRequested)
                 break;
 
-            ulong currentTick = SDL.GetTicksNS();
-            double dt = 1.0 * (currentTick - prevTick) / SDL.NsPerSecond ?? 0;
-            world.Step(dt);
+            FpsSummary? fpsSummary = fpsCounter.Step(dt);
+            LogFpsSummary(currentTick, fpsSummary);
 
             var rect = new SDL.FRect
             {
@@ -179,19 +233,38 @@ internal static class Program
 
             SDL.Vertex[] circle = [.. CircleTriangles(world.CirclePosition, world.CircleRadius).Select(p => Point.toVertex(p, _circleColor))];
 
-            SDL.SetRenderDrawColor(renderer, 45, 45, 45, 255);
-            SDL.RenderClear(renderer);
-            SDL.RenderGeometry(renderer, 0, circle, circle.Length, 0, 0);
-            SDL.SetRenderDrawColor(renderer, 0, 255, 0, 255); // green square
-            SDL.RenderFillRect(renderer, rect);
-            SDL.SetRenderDrawColor(renderer, 255, 0, 0, 255);
-            SDL.RenderLines(renderer, triangle, triangle.Length);
-            SDL.RenderPresent(renderer);
+            Check(SDL.SetRenderDrawColor(renderer, 45, 45, 45, 255));
+            Check(SDL.RenderClear(renderer));
+            Check(SDL.RenderGeometry(renderer, 0, circle, circle.Length, 0, 0));
+            Check(SDL.SetRenderDrawColor(renderer, 0, 255, 0, 255)); // green square
+            Check(SDL.RenderFillRect(renderer, rect));
+            Check(SDL.SetRenderDrawColor(renderer, 255, 0, 0, 255));
+            Check(SDL.RenderLines(renderer, triangle, triangle.Length));
+            RenderFpsSummary(renderer, fpsCounter.Summary);
+            Check(SDL.RenderPresent(renderer));
 
             prevTick = currentTick;
         }
     }
 
+    private static void RenderFpsSummary(nint renderer, FpsSummary? summary)
+    {
+        if (summary is not FpsSummary fps)
+            return;
+
+        Check(SDL.SetRenderDrawColor(renderer, 255, 255, 255, 255));
+        Check(SDL.RenderDebugText(renderer, 6, 6, $"avg: {fps.Avg:F2}"));
+        Check(SDL.RenderDebugText(renderer, 6, 16, $"min: {fps.Min:F2}"));
+        Check(SDL.RenderDebugText(renderer, 6, 26, $"max: {fps.Max:F2}"));
+    }
+
+    private static void LogFpsSummary(ulong now, FpsSummary? summary)
+    {
+        if (summary is not FpsSummary fps)
+            return;
+
+        Console.Out.WriteLine($"[perf] {(double)now / SDL.NsPerSecond:F2} avg: {fps.Avg:F2} min: {fps.Min:F2} max: {fps.Max:F2}");
+    }
     private static Point[] CircleTriangles(Point origin, double radius)
     {
         const int steps = 32;
@@ -298,19 +371,5 @@ internal static class Program
         }
 
         return world;
-    }
-
-    private static Point HeldToDir(HeldDirections held)
-    {
-        static double valOf(bool pressed) => pressed ? 1 : 0;
-
-        var dir = new Point(valOf(held.Right) - valOf(held.Left), valOf(held.Down) - valOf(held.Up));
-        if (dir.X != 0 && dir.Y != 0)
-        {
-            dir.X *= _rsqrt2;
-            dir.Y *= _rsqrt2;
-        }
-
-        return dir;
     }
 }

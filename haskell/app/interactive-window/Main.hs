@@ -102,8 +102,8 @@ bounce b@(Bouncing r (x, y) (vx, vy)) = b{bouncingVel = (vx', vy')}
 
 reflect :: Double -> Double -> Double -> Double -> Double
 reflect lo hi pos vel
-  | vel > 0 && pos > hi = -vel
-  | vel < 0 && pos < lo = -vel
+  | vel > 0 && pos >= hi = -vel
+  | vel < 0 && pos <= lo = -vel
   | otherwise = vel
 
 -- * INPUT MAPPING
@@ -187,15 +187,17 @@ render renderer world fpsCounter = do
         circleTriangles (bouncingPos . bouncingCircle $ world) (bouncingRadius . bouncingCircle $ world)
   let triangle = map pointToFPoint $ trianglePoints (trianglePos world) 30
   let (rx, ry) = rectPos world
-  _ <- sdlSetRenderDrawColor renderer 45 45 45 255 -- dark background
-  _ <- sdlRenderClear renderer
-  _ <- sdlRenderGeometry renderer Nothing (pointsToVertices circle circleColor) Nothing
-  _ <- sdlSetRenderDrawColor renderer 0 255 0 255 -- green square
-  _ <- sdlRenderFillRect renderer (Just $ SDLFRect (realToFrac rx) (realToFrac ry) 100 100)
-  _ <- sdlSetRenderDrawColor renderer 255 0 0 255 -- red triangle
-  _ <- sdlRenderLines renderer triangle
+  sdlSetRenderDrawColor renderer 45 45 45 255 `orFail` "sdlSetRenderDrawColor" -- dark background
+  sdlRenderClear renderer `orFail` "sdlRenderClear"
+  sdlRenderGeometry renderer Nothing (pointsToVertices circle circleColor) Nothing
+    `orFail` "sdlRenderGeometry"
+  sdlSetRenderDrawColor renderer 0 255 0 255 `orFail` "sdlSetRenderDrawColor" -- green square
+  sdlRenderFillRect renderer (Just $ SDLFRect (realToFrac rx) (realToFrac ry) 100 100)
+    `orFail` "sdlRenderFillRect"
+  sdlSetRenderDrawColor renderer 255 0 0 255 `orFail` "sdlSetRenderDrawColor" -- red triangle
+  sdlRenderLines renderer triangle `orFail` "sdlRenderLines"
   printFps renderer fpsCounter
-  _ <- sdlRenderPresent renderer
+  sdlRenderPresent renderer `orFail` "sdlRenderPresent"
   pure ()
 
 -- * FPS COUNTER
@@ -227,7 +229,7 @@ defaultCounter = FpsCounter (FrameStats 0 0 (1 / 0) 0) Nothing
 
 tickFps :: Double -> FpsCounter -> (FpsCounter, Maybe FpsSummary)
 tickFps tick counter
-  | total > fpsWindow = (FpsCounter (FrameStats 1 tick tick tick) (Just newSummary), Just newSummary)
+  | total >= fpsWindow = (FpsCounter (FrameStats 1 tick tick tick) (Just newSummary), Just newSummary)
   | otherwise =
       ( FpsCounter
           (FrameStats (frames + 1) (total + tick) (min minDt tick) (max maxDt tick))
@@ -250,13 +252,13 @@ perfLines s =
 printFps :: SDLRenderer -> FpsCounter -> IO ()
 printFps _ FpsCounter{shown = Nothing} = pure ()
 printFps renderer FpsCounter{shown = (Just summary)} = do
-  _ <- sdlSetRenderDrawColor renderer 255 255 255 255
+  sdlSetRenderDrawColor renderer 255 255 255 255 `orFail` "sdlSetRenderDrawColor"
   mapM_
-    (\(y, line) -> sdlRenderDebugText renderer 6 y line)
+    (\(y, line) -> sdlRenderDebugText renderer 6 y line `orFail` "sdlRenderDebugText")
     (zip [6, 16 ..] (perfLines summary))
 
 showPerfLog :: Word64 -> Maybe FpsSummary -> Maybe String
-showPerfLog time (Just summary) = Just ("[perf] " ++ show time ++ " " ++ unwords (perfLines summary))
+showPerfLog time (Just summary) = Just ("[perf] " ++ fmtPerf (nsToSeconds time) ++ " " ++ unwords (perfLines summary))
 showPerfLog _ Nothing = Nothing
 
 -- * SDL
@@ -296,7 +298,7 @@ loop renderer world ticksNS fpsCounter = do
 
 run :: SDLRenderer -> IO ()
 run renderer = do
-  _ <- sdlSetRenderVSync renderer 1 -- 1: sync to every display refresh
+  sdlSetRenderVSync renderer 1 `orFail` "sdlSetRenderVSync" -- 1: sync to every display refresh
   loop renderer defaultWorld Nothing defaultCounter
 
 main :: IO ()
