@@ -1,7 +1,7 @@
 # Dot-source to point every language at the vcpkg-installed SDL3 (Windows/PowerShell):
 #   . .\scripts\env.ps1
 # Sets SIM_VCPKG_TRIPLET, SIM_VCPKG_PREFIX, PKG_CONFIG_LIBDIR and adds the SDL3 and pkgconf
-# directories to PATH for this session.
+# directories to PATH for this session. Also adds Visual Studio's clang-format if none is on PATH.
 $simRoot = Split-Path -Parent $PSScriptRoot
 $env:SIM_VCPKG_TRIPLET = 'x64-windows'
 $env:SIM_VCPKG_PREFIX = Join-Path $simRoot "vcpkg_installed/$($env:SIM_VCPKG_TRIPLET)"
@@ -15,4 +15,14 @@ if ((Test-Path (Join-Path $pkgconfTools 'pkgconf.exe')) -and -not (Test-Path (Jo
 }
 foreach ($dir in @((Join-Path $env:SIM_VCPKG_PREFIX 'bin'), $pkgconfTools)) {
     if (($env:PATH -split ';') -notcontains $dir) { $env:PATH = "$dir;$env:PATH" }
+}
+
+# clang-format: use the copy bundled with Visual Studio when none is on PATH already.
+if (-not (Get-Command clang-format.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -products '*' -property installationPath
+        $llvmBin = if ($vsPath) { Join-Path $vsPath 'VC/Tools/Llvm/x64/bin' }
+        if ($llvmBin -and (Test-Path (Join-Path $llvmBin 'clang-format.exe'))) { $env:PATH = "$llvmBin;$env:PATH" }
+    }
 }

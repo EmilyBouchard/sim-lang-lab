@@ -1,0 +1,15 @@
+CompileFlags:
+  CompilationDatabase: build/debug
+  # The debug preset builds with cl.exe /fsanitize=address /MDd, which is fine for MSVC but rejected
+  # by clang-cl's driver (what clangd uses). The sanitizer is irrelevant to editor diagnostics.
+  Remove: [-fsanitize*, /fsanitize*]
+Diagnostics:
+  MissingIncludes: Strict
+  UnusedIncludes: Strict
+  ClangTidy:
+    # Flags reserved names such as _Count or double underscores, which makes a leading-underscore
+    # member convention (_count) safe.
+    Add: [bugprone-reserved-identifier]
+Style:
+  # Header paths on Windows use backslashes, so the patterns accept either separator.
+  AngledHeaders: ['SDL3[/\\].*', 'CLI11.*']

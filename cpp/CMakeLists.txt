@@ -69,3 +69,4 @@ endfunction()
 
 enable_testing()
 add_subdirectory(apps/hello-window)
+add_subdirectory(apps/interactive-window)

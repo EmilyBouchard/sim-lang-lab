@@ -16,6 +16,17 @@ for a in "$@"; do
 done
 lang="${lang:-all}"
 
+# Windows: git hooks and fresh git-bash shells have no VS environment, so fall back to the
+# clang-format that ships with Visual Studio (same lookup as scripts/env.ps1).
+if ! command -v clang-format >/dev/null 2>&1; then
+  vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  if [[ -x "$vswhere" ]]; then
+    vs_path="$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')"
+    llvm_bin="$(cygpath -u "$vs_path" 2>/dev/null)/VC/Tools/Llvm/x64/bin"
+    [[ -x "$llvm_bin/clang-format.exe" ]] && export PATH="$llvm_bin:$PATH"
+  fi
+fi
+
 fmt_cpp() {
   cd "$root/cpp"
   mapfile -t files < <(git ls-files '*.cpp' '*.hpp' '*.h' '*.cc')
